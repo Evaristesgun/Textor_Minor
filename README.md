@@ -3,9 +3,9 @@
 > *Textor Minor* — Latin for "the little weaver."
 > A *textor* weaves threads into cloth, and a language model weaves tokens into text (*textus*, "that which is woven").
 
-**Textor Minor** is a small, **decoder-only GPT** built from scratch for learning. The goal is to understand every part of a modern language model by writing it myself, training it on modest hardware, and documenting what I learn along the way.
+**Textor Minor** is a project to build a small **decoder-only GPT** from scratch. The goal is to understand every part of a modern language model by writing it myself, training it on modest hardware, and documenting what I learn along the way.
 
-> **Status: early stage.** The architecture and training pipeline are still being built. Sections marked *TBD* will be filled in as the project progresses.
+> **First milestone complete.** The [NumPy next-token baseline](next_token.py) trains and evaluates a three-token predictor. The transformer is the next stage.
 
 ---
 
@@ -33,7 +33,7 @@
 
 ## Architecture
 
-Textor Minor follows the standard GPT-style, decoder-only transformer:
+The planned decoder has the following architecture.
 
 ```
 input tokens
@@ -75,66 +75,47 @@ Linear (LM head) → softmax → next-token probabilities
 
 ## Project Structure
 
-*(planned; will be updated as files are added)*
-
-```
-Textor_Minor/
-├── data/            # dataset download & preprocessing scripts
-├── textor/          # model and tokenizer source code
-│   ├── model.py     # GPT model definition
-│   └── tokenizer.py # tokenizer
-├── train.py         # training loop
-├── sample.py        # text generation
-├── configs/         # hyperparameter configs
-├── LICENSE
-└── README.md
-```
+[next_token.py](next_token.py) contains the sequence generator, predictor, gradient checks, and evaluation.
 
 ## Getting Started
 
-### Requirements
-
-- Python 3.10+
-- PyTorch *(TBD: confirm version)*
-
-### Installation
+From a terminal with Python 3.11, run
 
 ```bash
 git clone https://github.com/Evaristesgun/Textor_Minor.git
 cd Textor_Minor
-pip install -r requirements.txt
+python3 -m pip install numpy
+python3 next_token.py
 ```
+
+The script generates its own data and runs the checks and experiment in one command.
 
 ## Training
 
-*(TBD)*
+Each example is a five-token sequence from a three-state Markov chain. For the sequence `[0, 2, 1, 0]`, the inputs are `[0, 2, 1]` and the targets are `[2, 1, 0]`. The current token selects a row of the weight matrix. Adding the bias gives three scores for the next token.
 
-```bash
-# 1. Prepare the dataset
-python data/prepare.py
-
-# 2. Train
-python train.py --config configs/default.yaml
-```
-
-**Dataset:** TBD
+The script fits two Softmax models on the same 20 training sequences. Both start at zero and take 100 full-batch gradient steps of size 0.5. The penalty applies to the weights. Mean negative log-likelihood (NLL) on 10 validation sequences selects the fit, with an exact tie going to the larger penalty.
 
 ## Sampling
 
-*(TBD)*
-
-```bash
-python sample.py --prompt "Once upon a time" --max_new_tokens 200 --temperature 0.8
-```
+Text generation from a trained decoder is planned. The baseline generates synthetic Markov sequences for training and evaluation.
 
 ## Results
 
-*(Coming soon: loss curves, sample outputs and notes on what worked and what didn't.)*
+| Weight penalty | Training NLL per token | Validation NLL per token |
+| ---: | ---: | ---: |
+| 0.0 | 0.84085915 | 1.01855905 |
+| 0.1 | 0.90268804 | 1.00369224 |
+
+The selected fit (λ = 0.1) scored **0.90972933 test NLL per token** and missed **21 of 64 predictions (32.8125%)**. Those predictions come from 16 independent test sequences, with four successive targets per sequence.
+
+The script also checks token alignment and a hand-computed loss, compares both gradients with centered finite differences, and tests class relabeling, batch duplication, and exact ties in model selection. The largest scaled gradient errors in this run were 1.1 × 10⁻¹⁰ for the weights and 1.2 × 10⁻¹⁰ for the bias.
 
 ## Roadmap
 
+- [x] NumPy next-token baseline with gradient checks and held-out evaluation
 - [ ] Tokenizer (character-level first, then BPE)
-- [ ] Data loading and train/val split
+- [ ] Text corpus loading and train/validation split
 - [ ] Causal self-attention
 - [ ] Transformer block and full GPT model
 - [ ] Training loop with evaluation
