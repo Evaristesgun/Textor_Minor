@@ -15,7 +15,8 @@ def position_nll(Z, X): # Z is the logits, (B, T, V); X is the target, (B, T).
     l = 0
     for i in range(b):
         for j in range(t):
-            l += logsumexp(Z[i][j]) - Z[i][j][X[i][j]] # the logits tensor Z already includes the mapping Z_{ijk} = A_{X_{1,ij},k}
+            m = np.max(Z[i][j])
+            l += logsumexp(Z[i][j]-m) + (Z[i][j][X[i][j]] - m) # the logits tensor Z already includes the mapping Z_{ijk} = A_{X_{1,ij},k}
     return l/(b * t)
 
 def log_prob(Z):
