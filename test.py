@@ -1,89 +1,149 @@
+#!/usr/bin/env python
+# coding: utf-8
+"""Checks and the November 23 experiment for next_token.py.
+
+Run from the repository root (or from anywhere, giving the path):
+
+    python test.py
+
+Needs NumPy only. Every section prints its measured values. A failing
+section is reported and the remaining sections still run; the script
+exits with status 1 if anything failed and 0 if everything passed.
+"""
+
+import sys
+import traceback
+
 import numpy as np
+
 import next_token as nt
 
-def logsumexp(a, axis=None, keepdims=False):
-    a = np.asarray(a, dtype=float)
-    a_max = np.max(a, axis=axis, keepdims=True)
-    a_max = np.where(np.isfinite(a_max), a_max, 0.0)
-    with np.errstate(divide="ignore"):
-        out = np.log(np.sum(np.exp(a - a_max), axis=axis, keepdims=True))
-    out += a_max
-    if not keepdims:
-        out = np.squeeze(out, axis=axis)
-    return out
 
-rng = np.random.default_rng(20261123)
+# ------------------------------------------------------------------
+# Helpers
+# ------------------------------------------------------------------
 
-A = np.array([
+def scaled_error(g, f):
+    """max |g - f| / max(1, |g|, |f|) over all entries."""
+    g, f = np.asarray(g, dtype=float), np.asarray(f, dtype=float)
+    return np.max(np.abs(g - f) / np.maximum(1.0, np.maximum(np.abs(g), np.abs(f))))
+
+
+def expect_value_error(func, *args):
+    try:
+        func(*args)
+    except ValueError:
+        return
+    raise AssertionError(f"{func.__name__}{tuple(np.shape(a) for a in args)}: expected ValueError")
+
+
+# ------------------------------------------------------------------
+# Data for the November 23 experiment
+# ------------------------------------------------------------------
+
+TRANSITION = np.array([
     [0.08, 0.68, 0.24],
     [0.12, 0.16, 0.72],
     [0.67, 0.25, 0.08]
 ], dtype=np.float64)
 
 
-def generate_sequences(B, seed):
+def generate_sequences(n, seed):
+    # Sampling convention from the specification: one integers(3, size=n)
+    # call for the first tokens; then for t = 1..4 one random((n, 1)) draw u,
+    # and token[s, t] is the number of the first two cumulative probabilities
+    # of transition row token[s, t-1] that are <= u[s].
     rng = np.random.default_rng(seed)
-    S = np.zeros((B, 5), dtype=np.int64)
-    S[:, 0] = rng.integers(0, 3, size=B)
-    for i in range(B):
-        for t in range(1, 5):
-            S[i, t] = rng.choice(3, p=A[S[i, t-1]])
+    S = np.zeros((n, 5), dtype=np.int64)
+    S[:, 0] = rng.integers(0, 3, size=n)
+    for t in range(1, 5):
+        u = rng.random((n, 1))
+        cutoffs = np.cumsum(TRANSITION[S[:, t - 1]], axis=1)[:, :-1]
+        S[:, t] = (cutoffs <= u).sum(axis=1)
     return S
 
-S_train = generate_sequences(20, 20261124)
-S_val = generate_sequences(10, 20261125)
-S_test = generate_sequences(16, 20261126)
 
 def prepare_data(S):
+    # One-hot inputs; the four positions of each row become rows of X.
     S1, S2 = S[:, :-1], S[:, 1:]
     X = np.eye(3, dtype=np.float64)[S1].reshape(-1, 3)
     y = S2.reshape(-1)
     return X, y
 
-X_train, y_train = prepare_data(S_train)
-X_val, y_val = prepare_data(S_val)
-X_test, y_test = prepare_data(S_test)
 
-if __name__ == "__main__":
-    
-    #----------- Test position_null() ---------------
-    
-    X = np.array([[0, 2, 1, 0]])
-    
+# ------------------------------------------------------------------
+# shift_tokens
+# ------------------------------------------------------------------
+
+def test_shift_tokens():
+    X1, X2 = nt.shift_tokens(np.array([[0, 2, 1, 0], [2, 1, 0, 2]]))
+    assert np.array_equal(X1, [[0, 2, 1], [2, 1, 0]])
+    assert np.array_equal(X2, [[2, 1, 0], [1, 0, 2]])
+
+    X1, X2 = nt.shift_tokens(np.array([[1, 2]]))
+    assert np.array_equal(X1, [[1]]) and np.array_equal(X2, [[2]])
+
+    expect_value_error(nt.shift_tokens, np.array([[0]]))                  # L < 2
+    expect_value_error(nt.shift_tokens, np.zeros((0, 3), dtype=np.int64))  # B = 0
+    expect_value_error(nt.shift_tokens, np.array([0, 1, 2]))               # not 2-D
+    print("alignment, single-token row and ValueError cases checked")
+
+
+# ------------------------------------------------------------------
+# position_nll (logits first, targets second), including the C2 regression
+# ------------------------------------------------------------------
+
+def test_position_nll():
+    # Original November 23 check: hand-computed loss log(24)/3.
     M = np.array([
         [1, 1, 2],
         [1, 2, 1],
         [1, 2, 3]
     ], dtype=float)
-    
     logM = np.log(M)
-    
-    W = np.array([
-        [logM[0], logM[2], logM[1]]
-    ])
-    
-    X1, X2 = shift_tokens(X)
-    
-    print(np.array_equal(X1, [[0, 2, 1]]))
-    print(np.array_equal(X2, [[2, 1, 0]]))
-    
-    expected = np.log(24) / 3
-    
-    print(np.isclose(nt.position_nll(X2, W), expected))
+    X1, X2 = nt.shift_tokens(np.array([[0, 2, 1, 0]]))
+    Z = logM[X1]                      # rows of log M at inputs (0, 2, 1), shape (1, 3, 3)
+    value = nt.position_nll(Z, X2)
+    print(f"hand loss            {value:.16f}  expected {np.log(24) / 3:.16f}")
+    np.testing.assert_allclose(value, np.log(24) / 3, atol=1e-12, rtol=0)
 
-    # ----------- Test log_grad() -------------
+    # Two sequences, one position each: log(16)/2.
+    Z = np.log(np.array([[[1, 3, 4]], [[1, 4, 3]]], dtype=float))
+    value = nt.position_nll(Z, np.array([[0], [1]]))
+    print(f"two-row loss         {value:.16f}  expected {np.log(16) / 2:.16f}")
+    np.testing.assert_allclose(value, np.log(16) / 2, atol=1e-12, rtol=0)
 
-    X, y = X_train, y_train
-    W = rng.normal(0, 0.1, size=(3, 3))
-    b = np.zeros(3, dtype=np.float64)
+    # Extreme but finite logits.
+    value = nt.position_nll(np.array([[[1000.0, 0.0, -1000.0]]]), np.array([[2]]))
+    print(f"extreme logits       {value:.16f}  expected 2000")
+    np.testing.assert_allclose(value, 2000.0, atol=1e-12, rtol=0)
+
+    # C2 regression: three equal logits at 0 and at 1e20, target [[1]].
+    for c in (0.0, 1e20):
+        value = nt.position_nll(np.full((1, 1, 3), c), np.array([[1]]))
+        print(f"C2 equal logits {c:<6g} {value:.16f}  expected {np.log(3):.16f}")
+        np.testing.assert_allclose(value, np.log(3), atol=1e-12, rtol=0)
+
+
+# ------------------------------------------------------------------
+# loss_grad
+# ------------------------------------------------------------------
+
+def test_loss_grad():
+    # Specification fixture.
+    rng = np.random.default_rng(20261123)
+    X = rng.normal(size=(5, 2))
+    W = rng.normal(size=(2, 3))
+    b = rng.normal(size=3)
+    y = np.array([2, 0, 2, 1, 2])
     lam = 0.07
     h = 1e-6
-    
-    J, dWJ, dbJ = loss_grad(X, y, W, b, lam)
-    
+
+    J, dWJ, dbJ = nt.loss_grad(X, y, W, b, lam)
+
     dWJ_num = np.zeros_like(W)
     dbJ_num = np.zeros_like(b)
-    
+
     # Numerical gradient with respect to W
     for i in range(W.shape[0]):
         for k in range(W.shape[1]):
@@ -91,286 +151,354 @@ if __name__ == "__main__":
             W_minus = W.copy()
             W_plus[i, k] += h
             W_minus[i, k] -= h
-            J_plus = loss_grad(X, y, W_plus, b, lam)[0]
-            J_minus = loss_grad(X, y, W_minus, b, lam)[0]
+            J_plus = nt.loss_grad(X, y, W_plus, b, lam)[0]
+            J_minus = nt.loss_grad(X, y, W_minus, b, lam)[0]
             dWJ_num[i, k] = (J_plus - J_minus) / (2 * h)
-    
+
     # Numerical gradient with respect to b
     for k in range(len(b)):
         b_plus = b.copy()
         b_minus = b.copy()
         b_plus[k] += h
         b_minus[k] -= h
-        J_plus = loss_grad(X, y, W, b_plus, lam)[0]
-        J_minus = loss_grad(X, y, W, b_minus, lam)[0]
+        J_plus = nt.loss_grad(X, y, W, b_plus, lam)[0]
+        J_minus = nt.loss_grad(X, y, W, b_minus, lam)[0]
         dbJ_num[k] = (J_plus - J_minus) / (2 * h)
-    
-    # Normalized gradient errors
-    err_W = np.abs(dWJ - dWJ_num) / np.maximum(
-        1, np.maximum(np.abs(dWJ), np.abs(dWJ_num))
-    )
-    
-    err_b = np.abs(dbJ - dbJ_num) / np.maximum(
-        1, np.maximum(np.abs(dbJ), np.abs(dbJ_num))
-    )
-    
-    print(np.max(err_W)) 
-    print(np.max(err_b))
 
-    #------------ Test ---------------
-    # Implement `choose_fit(fits, validation)`. A penalty key indexes a returned $(W,\boldsymbol b)$ pair and its validation NLL. Minimize validation NLL, choosing the larger penalty on an exact tie. Return the key and that fitted pair. Each candidate starts at zero and takes 100 full-batch steps of size $.5$. Compare $\lambda\in\{0,.1\}$. Split seeds are 20261124, 20261125 and 20261126 respectively.
+    err_W = scaled_error(dWJ, dWJ_num)
+    err_b = scaled_error(dbJ, dbJ_num)
+    print(f"largest scaled error  W {err_W:.3e}   b {err_b:.3e}   (limit 1e-7)")
+    assert err_W < 1e-7 and err_b < 1e-7
 
-    fits = []
-    val = []
-    
+    # Extreme logits: exact loss and gradients.
+    J_e, dW_e, db_e = nt.loss_grad(np.array([[1.0]]), np.array([2]),
+                                   np.array([[1000.0, 0.0, -1000.0]]), np.zeros(3), 0.0)
+    print(f"extreme logits        J = {J_e}, dW = {dW_e.tolist()}, db = {db_e.tolist()}")
+    np.testing.assert_allclose(J_e, 2000.0, atol=1e-12, rtol=0)
+    assert np.array_equal(dW_e, [[1.0, 0.0, -1.0]]) and np.array_equal(db_e, [1.0, 0.0, -1.0])
+
+    # Permutation and duplication assertions
+    order = np.array([2, 0, 1])  # Entry j is the old label of new column j.
+    new_y = np.argsort(order)[y]
+    perm = nt.loss_grad(X, new_y, W[:, order], b[order], lam)
+    dup = nt.loss_grad(np.tile(X, (3, 1)), np.tile(y, 3), W, b, lam)
+    for actual, expected in ((perm, (J, dWJ[:, order], dbJ[order])),
+                             (dup, (J, dWJ, dbJ))):
+        for value, oracle in zip(actual, expected):
+            np.testing.assert_allclose(value, oracle, rtol=0, atol=1e-12)
+    print("class relabeling and batch duplication leave J, dW, db unchanged")
+
+
+# ------------------------------------------------------------------
+# choose_fit (dicts keyed by the penalty; returns key, W, b)
+# ------------------------------------------------------------------
+
+def test_choose_fit():
+    fits = {0.0: (np.zeros((2, 2)), np.zeros(2)),
+            0.1: (np.ones((2, 2)), np.ones(2))}
+    for val, expected in (({0.0: 1.0, 0.1: 1.0}, 0.1),   # exact tie -> larger penalty
+                          ({0.0: 0.0, 0.1: 1.0}, 0.0),
+                          ({0.0: 1.0, 0.1: 0.0}, 0.1)):
+        key, W, b = nt.choose_fit(fits, val)
+        assert key == expected, (val, key)
+        assert np.array_equal(W, fits[key][0]) and np.array_equal(b, fits[key][1])
+    # The tie rule must not depend on dictionary order.
+    reversed_fits = dict(reversed(list(fits.items())))
+    assert nt.choose_fit(reversed_fits, {0.1: 1.0, 0.0: 1.0})[0] == 0.1
+    print("smaller validation NLL wins; exact tie goes to the larger penalty")
+
+
+# ------------------------------------------------------------------
+# November 23 experiment
+# ------------------------------------------------------------------
+
+# Numbers recorded in the README and in the worksheet's instructor run.
+EXPECTED = {
+    "train_nll": {0.0: 0.84085915, 0.1: 0.90268804},       # README, 8 decimals
+    "val_nll": {0.0: 1.0185590472, 0.1: 1.0036922407},     # 10 decimals
+    "selected_lambda": 0.1,
+    "test_nll": 0.9097293347,                              # 10 decimals
+    "test_positions": 64,
+    "test_errors": 21,
+}
+
+
+def test_experiment():
+    S_train = generate_sequences(20, 20261124)
+    S_val = generate_sequences(10, 20261125)
+    S_test = generate_sequences(16, 20261126)
+    X_train, y_train = prepare_data(S_train)
+    X_test, y_test = prepare_data(S_test)
+
+    fits = {}
+    val = {}
     d = X_train.shape[1]
-    K = A.shape[0]
-    
+    K = TRANSITION.shape[0]
+
     print("Lambda    Train NLL    Validation NLL")
-    
-    for lam in [0.0, 0.1]:
+    for lam in (0.0, 0.1):
         W = np.zeros((d, K))
         b = np.zeros(K)
-        fit = full_gradD(X_train, y_train, W, b, lam)
-        _, (Wf, bf) = fit
-        
-        Z_train = Wf[S_train[:, :-1]] + bf # We include the information of the initial mapping Z_{ijk} = A_{S_{1,ij},k} here
+        _, (Wf, bf) = nt.full_gradD(X_train, y_train, W, b, lam)
+
+        Z_train = Wf[S_train[:, :-1]] + bf  # Z_{ijk} = W_{S_{1,ij},k} + b_k
         Z_val = Wf[S_val[:, :-1]] + bf
-        train_nll = position_nll(S_train[:, 1:], Z_train)
-        val_nll = position_nll(S_val[:, 1:], Z_val)
-    
-        fits.append(fit)
-        val.append(val_nll)
-    
-        print(f"{lam:<9.1f} {train_nll:<12.8f} {val_nll:.8f}")
-    
+        train_nll = nt.position_nll(Z_train, S_train[:, 1:])
+        val_nll = nt.position_nll(Z_val, S_val[:, 1:])
+
+        fits[lam] = (Wf, bf)
+        val[lam] = val_nll
+        print(f"{lam:<9.1f} {train_nll:<12.8f} {val_nll:.10f}")
+
         assert np.isfinite(val_nll)
         assert Wf.shape == (d, K)
         assert bf.shape == (K,)
-    
-        np.testing.assert_allclose(
-            Wf.mean(axis=1), 0, atol=1e-12
-        )
-        np.testing.assert_allclose(
-            bf.mean(), 0, atol=1e-12
-        )
-    
+        np.testing.assert_allclose(Wf.mean(axis=1), 0, atol=1e-12)
+        np.testing.assert_allclose(bf.mean(), 0, atol=1e-12)
+        np.testing.assert_allclose(train_nll, EXPECTED["train_nll"][lam], atol=5e-9, rtol=0)
+        np.testing.assert_allclose(val_nll, EXPECTED["val_nll"][lam], atol=5e-11, rtol=0)
+
     # Model selection
-    lam_best, (W_best, b_best) = choose_fit(fits, val)
+    lam_best, W_best, b_best = nt.choose_fit(fits, val)
+    assert lam_best == EXPECTED["selected_lambda"]
+    assert val[lam_best] == min(val.values())
+
     # Test set evaluation
     Z_test = W_best[S_test[:, :-1]] + b_best
-    test_nll = position_nll(S_test[:, 1:], Z_test)
-    
-    test_error = np.mean(
-        np.argmax(X_test @ W_best + b_best, axis=1) != y_test
-    )
+    test_nll = nt.position_nll(Z_test, S_test[:, 1:])
+    gap = np.max(np.abs(Z_test - (X_test @ W_best + b_best).reshape(Z_test.shape)))
+    errors = int(np.sum(np.argmax(X_test @ W_best + b_best, axis=1) != y_test))
+    positions = y_test.size
+
     print(f"\nSelected lambda = {lam_best}")
-    print(f"Test NLL = {test_nll:.8f}")
-    print(f"Test error = {test_error:.8f}")
-    
-    # Verify model selection and exact tie
-    assert val[[fit[0] for fit in fits].index(lam_best)] == min(val)
-    assert choose_fit(fits, [1.0, 1.0])[0] == 0.1
-    assert choose_fit(fits[::-1], [1.0, 1.0])[0] == 0.1
+    print(f"Test NLL = {test_nll:.10f}")
+    print(f"Test errors = {errors} of {positions} ({errors / positions:.4%})")
+    print(f"Indexed vs one-hot test logits, largest difference = {gap:.1e}")
 
-    #--------------- Test tanh neuro-network -------------
+    np.testing.assert_allclose(test_nll, EXPECTED["test_nll"], atol=5e-11, rtol=0)
+    assert positions == EXPECTED["test_positions"]
+    assert errors == EXPECTED["test_errors"]
+    assert gap <= 1e-12
 
-    def test_tanh_loss_grad():
-    
-        # ==========================================
-        # Test 1: Dense fixture
-        # ==========================================
-    
-        X = np.array([
-            [0.5, -1.0],
-            [1.0, 0.25],
-            [-0.75, 0.5]
-        ], dtype=np.float64)
-    
-        U = np.array([
-            [0.2, -0.4, 0.1],
-            [0.3, 0.5, -0.2]
-        ], dtype=np.float64)
-    
-        W = np.array([
-            [-0.3, 0.4],
-            [0.2, -0.1],
-            [0.5, 0.25]
-        ], dtype=np.float64)
-    
-        y = np.array([1, 0, 1], dtype=np.int64)
-        a = np.array([0.1, -0.2, 0.05], dtype=np.float64)
-        b = np.array([0.05, -0.15], dtype=np.float64)
-    
-        Z, J, dU, da, dW, db = tanh_loss_grad(X, y, U, a, W, b)
-    
-        assert Z.shape == (3, 2)
-        assert dU.shape == U.shape
-        assert da.shape == a.shape
-        assert dW.shape == W.shape
-        assert db.shape == b.shape
-    
-        assert np.ndim(J) == 0
-        assert np.isfinite(J)
-    
-        for arr in (Z, dU, da, dW, db):
-            assert isinstance(arr, np.ndarray)
-            assert arr.dtype == np.float64
-            assert np.all(np.isfinite(arr))
-    
-        np.testing.assert_allclose(
-            J, 0.7775990284088571,
-            atol=1e-12, rtol=0
-        )
-    
-        np.testing.assert_allclose(
-            Z[0, 0], 0.0822971305734773,
-            atol=1e-12, rtol=0
-        )
-    
-        print("=== Dense fixture ===")
-        print("Z =\n", Z)
-        print(f"J = {J:.16f}")
-        print(f"Z[0, 0] = {Z[0, 0]:.16f}")
-        print("Dense fixture passed.")
-    
-        # ==========================================
-        # Test 2: Centered finite differences
-        # ==========================================
-    
-        h = 1e-6
-    
-        params = [U, a, W, b]
-        grads = [dU, da, dW, db]
-        names = ["U", "a", "W", "b"]
-    
-        print("\n=== Gradient checking ===")
-    
-        for q, (name, param, grad) in enumerate(
-            zip(names, params, grads)
-        ):
-            numerical = np.zeros_like(param)
-    
-            for idx in np.ndindex(param.shape):
-    
-                plus = [p.copy() for p in params]
-                minus = [p.copy() for p in params]
-    
-                plus[q][idx] += h
-                minus[q][idx] -= h
-    
-                J_plus = tanh_loss_grad(X, y, *plus)[1]
-                J_minus = tanh_loss_grad(X, y, *minus)[1]
-    
-                numerical[idx] = (J_plus - J_minus) / (2 * h)
-    
-            denominator = np.maximum(
-                1.0,
-                np.maximum(np.abs(grad), np.abs(numerical))
-            )
-    
-            error = np.abs(grad - numerical) / denominator
-            max_error = np.max(error)
-    
-            print(f"\nGradient block: {name}")
-            print("Analytic gradient:\n", grad)
-            print("Numerical gradient:\n", numerical)
-            print(f"Maximum normalized error: {max_error:.3e}")
-    
-            assert max_error < 1e-7, (
-                f"Gradient check failed for {name}"
-            )
-    
-        print("\nAll gradient checks passed.")
-    
-        # ==========================================
-        # Test 3: Saturated hidden activation
-        # ==========================================
-    
-        X_sat = np.array([[1.0]], dtype=np.float64)
-        U_sat = np.array([[800.0]], dtype=np.float64)
-        a_sat = np.array([0.0], dtype=np.float64)
-        W_sat = np.array([[1.0, -1.0]], dtype=np.float64)
-        b_sat = np.array([0.0, 0.0], dtype=np.float64)
-        y_sat = np.array([1], dtype=np.int64)
-    
-        Z_sat, J_sat, dU_sat, da_sat, dW_sat, db_sat = (
-            tanh_loss_grad(
-                X_sat, y_sat, U_sat, a_sat, W_sat, b_sat
-            )
-        )
-    
-        np.testing.assert_allclose(
-            Z_sat,
-            np.array([[1.0, -1.0]]),
-            atol=1e-12, rtol=0
-        )
-    
-        np.testing.assert_allclose(
-            dU_sat,
-            np.zeros_like(U_sat),
-            atol=1e-12, rtol=0
-        )
-    
-        np.testing.assert_allclose(
-            da_sat,
-            np.zeros_like(a_sat),
-            atol=1e-12, rtol=0
-        )
-    
-        assert np.isfinite(J_sat)
-        assert np.all(np.isfinite(dW_sat))
-        assert np.all(np.isfinite(db_sat))
-    
-        print("\n=== Saturation test ===")
-        print("Z =", Z_sat)
-        print("J =", J_sat)
-        print("dU =", dU_sat)
-        print("da =", da_sat)
-        print("dW =", dW_sat)
-        print("db =", db_sat)
-        print("Saturation test passed.")
-    
-        # ==========================================
-        # Test 4: Invalid inputs
-        # ==========================================
-    
-        print("\n=== Input validation ===")
-    
-        invalid_cases = [
-            (
-                "Label out of range",
-                (X, np.array([1, 2, 1], dtype=np.int64),
-                 U, a, W, b)
-            ),
-            (
-                "Mismatched hidden dimension",
-                (X, y, U, a, W[:2, :], b)
-            )
-        ]
-    
-        for name, args in invalid_cases:
-            try:
-                tanh_loss_grad(*args)
-            except ValueError:
-                print(f"{name}: passed.")
-            else:
-                raise AssertionError(
-                    f"{name}: expected ValueError"
-                )
-    
-        print("\nAll tests passed.")
 
-    test_tanh_loss_grad()
+# ------------------------------------------------------------------
+# tanh hidden layer (P5)
+# ------------------------------------------------------------------
 
-    #------------- Test when activation value = 800 --------------
-    
-    X = np.array([[1.]], dtype=np.float64)
-    U = np.array([[800.]], dtype=np.float64)
-    a = np.array([0.], dtype=np.float64)
-    W = np.array([[1., -1.]], dtype=np.float64)
-    b = np.array([0., 0.], dtype=np.float64)
-    y = np.array([1], dtype=np.int64)
-    Z, J, DUJ, DaJ, DWJ, DbJ = tanh_loss_grad(X, y, U, a, W, b)
-    print("Z = ", Z, '\n', "J = ", J, '\n', "grad_U = ", DUJ, '\n', "grad_a = ", DaJ, '\n', "grad_W = ", DWJ, '\n', "grad_b = ", DbJ)
-    print(np.linalg.norm(Z - np.array([1, -1])) <= 1e-12, np.linalg.norm(DUJ) <= 1e-12, np.linalg.norm(DaJ) <= 1e-12)
+def test_tanh_loss_grad():
+
+    # ==========================================
+    # Test 1: Dense fixture
+    # ==========================================
+
+    X = np.array([
+        [0.5, -1.0],
+        [1.0, 0.25],
+        [-0.75, 0.5]
+    ], dtype=np.float64)
+
+    U = np.array([
+        [0.2, -0.4, 0.1],
+        [0.3, 0.5, -0.2]
+    ], dtype=np.float64)
+
+    W = np.array([
+        [-0.3, 0.4],
+        [0.2, -0.1],
+        [0.5, 0.25]
+    ], dtype=np.float64)
+
+    y = np.array([1, 0, 1], dtype=np.int64)
+    a = np.array([0.1, -0.2, 0.05], dtype=np.float64)
+    b = np.array([0.05, -0.15], dtype=np.float64)
+
+    Z, J, dU, da, dW, db = nt.tanh_loss_grad(X, y, U, a, W, b)
+
+    assert Z.shape == (3, 2)
+    assert dU.shape == U.shape
+    assert da.shape == a.shape
+    assert dW.shape == W.shape
+    assert db.shape == b.shape
+
+    assert np.ndim(J) == 0
+    assert np.isfinite(J)
+
+    for arr in (Z, dU, da, dW, db):
+        assert isinstance(arr, np.ndarray)
+        assert arr.dtype == np.float64
+        assert np.all(np.isfinite(arr))
+
+    np.testing.assert_allclose(
+        J, 0.7775990284088571,
+        atol=1e-12, rtol=0
+    )
+
+    np.testing.assert_allclose(
+        Z[0, 0], 0.0822971305734773,
+        atol=1e-12, rtol=0
+    )
+
+    print("=== Dense fixture ===")
+    print("Z =\n", Z)
+    print(f"J = {J:.16f}")
+    print(f"Z[0, 0] = {Z[0, 0]:.16f}")
+    print("Dense fixture passed.")
+
+    # ==========================================
+    # Test 2: Centered finite differences
+    # ==========================================
+
+    h = 1e-6
+
+    params = [U, a, W, b]
+    grads = [dU, da, dW, db]
+    names = ["U", "a", "W", "b"]
+
+    print("\n=== Gradient checking ===")
+
+    for q, (name, param, grad) in enumerate(
+        zip(names, params, grads)
+    ):
+        numerical = np.zeros_like(param)
+
+        for idx in np.ndindex(param.shape):
+
+            plus = [p.copy() for p in params]
+            minus = [p.copy() for p in params]
+
+            plus[q][idx] += h
+            minus[q][idx] -= h
+
+            J_plus = nt.tanh_loss_grad(X, y, *plus)[1]
+            J_minus = nt.tanh_loss_grad(X, y, *minus)[1]
+
+            numerical[idx] = (J_plus - J_minus) / (2 * h)
+
+        max_error = scaled_error(grad, numerical)
+
+        print(f"\nGradient block: {name}")
+        print("Analytic gradient:\n", grad)
+        print("Numerical gradient:\n", numerical)
+        print(f"Maximum normalized error: {max_error:.3e}")
+
+        assert max_error < 1e-7, (
+            f"Gradient check failed for {name}"
+        )
+
+    print("\nAll gradient checks passed.")
+
+    # ==========================================
+    # Test 3: Saturated hidden activation
+    # ==========================================
+
+    X_sat = np.array([[1.0]], dtype=np.float64)
+    U_sat = np.array([[800.0]], dtype=np.float64)
+    a_sat = np.array([0.0], dtype=np.float64)
+    W_sat = np.array([[1.0, -1.0]], dtype=np.float64)
+    b_sat = np.array([0.0, 0.0], dtype=np.float64)
+    y_sat = np.array([1], dtype=np.int64)
+
+    Z_sat, J_sat, dU_sat, da_sat, dW_sat, db_sat = (
+        nt.tanh_loss_grad(
+            X_sat, y_sat, U_sat, a_sat, W_sat, b_sat
+        )
+    )
+
+    np.testing.assert_allclose(
+        Z_sat,
+        np.array([[1.0, -1.0]]),
+        atol=1e-12, rtol=0
+    )
+
+    np.testing.assert_allclose(
+        dU_sat,
+        np.zeros_like(U_sat),
+        atol=1e-12, rtol=0
+    )
+
+    np.testing.assert_allclose(
+        da_sat,
+        np.zeros_like(a_sat),
+        atol=1e-12, rtol=0
+    )
+
+    assert np.isfinite(J_sat)
+    assert np.all(np.isfinite(dW_sat))
+    assert np.all(np.isfinite(db_sat))
+
+    print("\n=== Saturation test ===")
+    print("Z =", Z_sat)
+    print("J =", J_sat)
+    print("dU =", dU_sat)
+    print("da =", da_sat)
+    print("dW =", dW_sat)
+    print("db =", db_sat)
+    print("Saturation test passed.")
+
+    # ==========================================
+    # Test 4: Invalid inputs
+    # ==========================================
+
+    print("\n=== Input validation ===")
+
+    invalid_cases = [
+        (
+            "Label out of range",
+            (X, np.array([1, 2, 1], dtype=np.int64),
+             U, a, W, b)
+        ),
+        (
+            "Mismatched hidden dimension",
+            (X, y, U, a, W[:2, :], b)
+        )
+    ]
+
+    for name, args in invalid_cases:
+        try:
+            nt.tanh_loss_grad(*args)
+        except ValueError:
+            print(f"{name}: passed.")
+        else:
+            raise AssertionError(
+                f"{name}: expected ValueError"
+            )
+
+
+# ------------------------------------------------------------------
+# Runner
+# ------------------------------------------------------------------
+
+SECTIONS = [
+    ("shift_tokens", test_shift_tokens),
+    ("position_nll and C2 regression", test_position_nll),
+    ("loss_grad", test_loss_grad),
+    ("choose_fit", test_choose_fit),
+    ("November 23 experiment", test_experiment),
+    ("tanh_loss_grad (P5)", test_tanh_loss_grad),
+]
+
+
+def main():
+    print(f"NumPy {np.__version__}")
+    failed = []
+    for name, section in SECTIONS:
+        print(f"\n---------- {name} ----------")
+        try:
+            section()
+        except Exception:
+            # Report the failure and keep going, so one failure does not hide the others.
+            traceback.print_exc(file=sys.stdout)
+            failed.append(name)
+            print(f"FAIL: {name}")
+        else:
+            print(f"PASS: {name}")
+
+    print("\n========== Summary ==========")
+    print(f"{len(SECTIONS) - len(failed)} of {len(SECTIONS)} sections passed.")
+    if failed:
+        print("Failed: " + ", ".join(failed))
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
