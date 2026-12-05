@@ -1,16 +1,16 @@
 # Textor Minor
-
+ 
 > *Textor Minor* — Latin for "the little weaver."
 > A *textor* weaves threads into cloth, and a language model weaves tokens into text (*textus*, "that which is woven").
-
+ 
 **Textor Minor** is a project to build a small **decoder-only GPT** from scratch. The goal is to understand every part of a modern language model by writing it myself, training it on modest hardware, and documenting what I learn along the way.
-
-> **First milestone complete.** The [NumPy next-token baseline](next_token.py) trains and evaluates a three-token predictor. The transformer is the next stage.
-
+ 
+> **NumPy stage in place.** [`next_token.py`](next_token.py) holds a next-token baseline and a one-hidden-layer tanh predictor with analytic gradients. [`test.py`](test.py) checks both and reproduces the baseline experiment. Porting to PyTorch is the next stage.
+ 
 ---
-
+ 
 ## Table of Contents
-
+ 
 - [Goals](#goals)
 - [Architecture](#architecture)
 - [Project Structure](#project-structure)
@@ -21,20 +21,20 @@
 - [Roadmap](#roadmap)
 - [References](#references)
 - [License](#license)
-
+ 
 ---
-
+ 
 ## Goals
-
+ 
 - **Understand, don't import.** Implement the core pieces (tokenization, causal self-attention, the transformer block, the training loop) by hand instead of calling a ready-made model class.
 - **Stay small.** Keep the model small enough to train on a single consumer GPU, or even a CPU, in a reasonable amount of time.
 - **Keep it readable.** Clear code and comments matter more than squeezing out performance.
 - **Record the process.** Keep notes on experiments, bugs and lessons learned.
-
+ 
 ## Architecture
-
+ 
 The planned decoder has the following architecture.
-
+ 
 ```
 input tokens
     │
@@ -57,12 +57,12 @@ Final LayerNorm
     ▼
 Linear (LM head) → softmax → next-token probabilities
 ```
-
+ 
 - **Decoder-only:** a causal mask stops each position from attending to future tokens, so the model learns next-token prediction.
 - **Pre-LayerNorm** blocks with residual connections, as in GPT-2.
-
+ 
 ### Default configuration (TBD)
-
+ 
 | Hyperparameter        | Value |
 |-----------------------|-------|
 | Layers (`n_layer`)    | TBD   |
@@ -72,48 +72,66 @@ Linear (LM head) → softmax → next-token probabilities
 | Vocabulary size       | TBD   |
 | Parameters            | TBD   |
 | Tokenizer             | TBD (character-level / BPE) |
-
+ 
 ## Project Structure
-
-[next_token.py](next_token.py) contains the sequence generator, predictor, gradient checks, and evaluation.
-
+ 
+| File | Contents |
+|------|----------|
+| [`next_token.py`](next_token.py) | Core functions only, NumPy only: `shift_tokens`, `position_nll`, `log_prob`, `loss_grad`, `full_gradD`, `choose_fit` and `tanh_loss_grad`. |
+| [`test.py`](test.py) | Checks for every function, plus the baseline experiment: data generation, training, model selection and test evaluation. |
+ 
 ## Getting Started
-
-From a terminal with Python 3.11, run
-
+ 
+From a terminal with Python 3.11 or 3.12, run
+ 
 ```bash
 git clone https://github.com/Evaristesgun/Textor_Minor.git
 cd Textor_Minor
 python3 -m pip install numpy
-python3 next_token.py
+python3 test.py
 ```
-
-The script generates its own data and runs the checks and experiment in one command.
-
+ 
+`test.py` generates its own data and runs every check and the experiment in one command. It prints each measured value, ends with a summary, and exits with status 1 if any check fails. In Jupyter, use `%run test.py`.
+ 
 ## Training
-
+ 
 Each example is a five-token sequence from a three-state Markov chain. For the sequence `[0, 2, 1, 0]`, the inputs are `[0, 2, 1]` and the targets are `[2, 1, 0]`. The current token selects a row of the weight matrix. Adding the bias gives three scores for the next token.
-
-The script fits two Softmax models on the same 20 training sequences. Both start at zero and take 100 full-batch gradient steps of size 0.5. The penalty applies to the weights. Mean negative log-likelihood (NLL) on 10 validation sequences selects the fit, with an exact tie going to the larger penalty.
-
+ 
+`test.py` fits two Softmax models on the same 20 training sequences. Both start at zero and take 100 full-batch gradient steps of size 0.5. The penalty applies to the weights. Mean negative log-likelihood (NLL) on 10 validation sequences selects the fit, with an exact tie going to the larger penalty.
+ 
+### Hidden layer
+ 
+`tanh_loss_grad` adds one tanh hidden layer: for inputs $X$, the hidden activations are $A = \tanh(XU + \mathbf{1}a^\top)$ and the logits are $Z = AW + \mathbf{1}b^\top$. It returns the logits, the mean NLL, and analytic gradients for $U$, $a$, $W$ and $b$. It has not been trained on the Markov data yet; it is checked on fixed inputs (see Results).
+ 
 ## Sampling
-
-Text generation from a trained decoder is planned. The baseline generates synthetic Markov sequences for training and evaluation.
-
+ 
+Text generation from a trained decoder is planned. For now, `test.py` generates synthetic Markov sequences for training and evaluation.
+ 
 ## Results
-
+ 
 | Weight penalty | Training NLL per token | Validation NLL per token |
 | ---: | ---: | ---: |
 | 0.0 | 0.84085915 | 1.01855905 |
 | 0.1 | 0.90268804 | 1.00369224 |
-
+ 
 The selected fit (λ = 0.1) scored **0.90972933 test NLL per token** and missed **21 of 64 predictions (32.8125%)**. Those predictions come from 16 independent test sequences, with four successive targets per sequence.
-
-The script also checks token alignment and a hand-computed loss, compares both gradients with centered finite differences, and tests class relabeling, batch duplication, and exact ties in model selection. The largest scaled gradient errors in this run were 1.1 × 10⁻¹⁰ for the weights and 1.2 × 10⁻¹⁰ for the bias.
-
+ 
+Run `python3 test.py` to reproduce every number in this section.
+ 
+`test.py` also checks:
+ 
+- **Token alignment and losses.** Shifted targets, a hand-computed loss, and a loss that stays exact when all logits share an offset as large as 10²⁰.
+- **Baseline gradients.** Both gradients are compared with centered finite differences. The largest scaled errors were 1.1 × 10⁻¹⁰ for the weights and 1.2 × 10⁻¹⁰ for the bias. The checks also cover class relabeling, batch duplication and exact ties in model selection.
+- **Hidden-layer gradients.** All four gradient blocks of `tanh_loss_grad` are compared with centered finite differences on a fixed example; every block stays below 10⁻⁷, with the largest errors around 10⁻¹⁰.
+- **A saturated hidden unit.** With a pre-activation of 800, the incoming-weight and hidden-bias gradients are zero.
+- **Invalid inputs.** An out-of-range label and a mismatched hidden dimension both raise `ValueError`.
+ 
 ## Roadmap
-
+ 
 - [x] NumPy next-token baseline with gradient checks and held-out evaluation
+- [x] NumPy tanh hidden layer with analytic gradients and finite-difference checks
+- [ ] PyTorch port that matches the NumPy logits, loss and gradients
+- [ ] Token and position embeddings
 - [ ] Tokenizer (character-level first, then BPE)
 - [ ] Text corpus loading and train/validation split
 - [ ] Causal self-attention
@@ -122,14 +140,16 @@ The script also checks token alignment and a hand-computed loss, compares both g
 - [ ] Text sampling (temperature, top-k)
 - [ ] Checkpoint save/load
 - [ ] Loss curves and experiment logs
+- [ ] Optimizer study: Muon vs AdamW, preregistered, after the decoder block works
 - [ ] *Stretch:* RoPE, KV-cache, mixed-precision training
-
+ 
 ## References
-
+ 
 - Vaswani et al., [*Attention Is All You Need*](https://arxiv.org/abs/1706.03762) (2017)
 - Radford et al., [*Language Models are Unsupervised Multitask Learners*](https://cdn.openai.com/better-language-models/language_models_are_unsupervised_multitask_learners.pdf) (GPT-2, 2019)
 - Andrej Karpathy, [nanoGPT](https://github.com/karpathy/nanoGPT) and *Let's build GPT: from scratch, in code, spelled out*
-
+ 
 ## License
-
+ 
 This project is licensed under the [Apache License 2.0](LICENSE).
+ 
