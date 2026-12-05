@@ -2,7 +2,17 @@
 # coding: utf-8
 
 import numpy as np
-from scipy.special import logsumexp
+
+def logsumexp(a, axis=None, keepdims=False):
+    a = np.asarray(a, dtype=float)
+    a_max = np.max(a, axis=axis, keepdims=True)
+    a_max = np.where(np.isfinite(a_max), a_max, 0.0)
+    with np.errstate(divide="ignore"):
+        out = np.log(np.sum(np.exp(a - a_max), axis=axis, keepdims=True))
+    out += a_max
+    if not keepdims:
+        out = np.squeeze(out, axis=axis)
+    return out
 
 def shift_tokens(X):
     if X.ndim != 2 or len(X) == 0 or X.shape[1] < 2:
