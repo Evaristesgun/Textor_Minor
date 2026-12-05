@@ -1,0 +1,97 @@
+---------- shift_tokens ----------
+alignment, single-token row and ValueError cases checked
+PASS: shift_tokens
+
+---------- position_nll and C2 regression ----------
+hand loss            1.0593512767826485  expected 1.0593512767826485
+two-row loss         1.3862943611198906  expected 1.3862943611198906
+extreme logits       2000.0000000000000000  expected 2000
+C2 equal logits 0      1.0986122886681098  expected 1.0986122886681098
+C2 equal logits 1e+20  1.0986122886681098  expected 1.0986122886681098
+PASS: position_nll and C2 regression
+
+---------- loss_grad ----------
+largest scaled error  W 1.083e-10   b 1.218e-10   (limit 1e-7)
+extreme logits        J = 2000.0, dW = [[1.0, 0.0, -1.0]], db = [1.0, 0.0, -1.0]
+class relabeling and batch duplication leave J, dW, db unchanged
+PASS: loss_grad
+
+---------- choose_fit ----------
+smaller validation NLL wins; exact tie goes to the larger penalty
+PASS: choose_fit
+
+---------- November 23 experiment ----------
+Lambda    Train NLL    Validation NLL
+0.0       0.84085915   1.0185590472
+0.1       0.90268804   1.0036922407
+
+Selected lambda = 0.1
+Test NLL = 0.9097293347
+Test errors = 21 of 64 (32.8125%)
+Indexed vs one-hot test logits, largest difference = 0.0e+00
+PASS: November 23 experiment
+
+---------- tanh_loss_grad (P5) ----------
+=== Dense fixture ===
+Z =
+ [[ 0.08229713 -0.04540926]
+ [-0.09611929  0.06248299]
+ [ 0.02519821 -0.17485861]]
+J = 0.7775990284088573
+Z[0, 0] = 0.0822971305734773
+Dense fixture passed.
+
+=== Gradient checking ===
+
+Gradient block: U
+Analytic gradient:
+ [[ 0.14356208 -0.06702792 -0.05807031]
+ [ 0.08679435 -0.01236778 -0.02913544]]
+Numerical gradient:
+ [[ 0.14356208 -0.06702792 -0.05807031]
+ [ 0.08679435 -0.01236778 -0.02913544]]
+Maximum normalized error: 6.756e-11
+
+Gradient block: a
+Analytic gradient:
+ [-0.14016552  0.03125711  0.04115697]
+Numerical gradient:
+ [-0.14016552  0.03125711  0.04115697]
+Maximum normalized error: 2.856e-11
+
+Gradient block: W
+Analytic gradient:
+ [[-0.06385585  0.06385585]
+ [ 0.01419393 -0.01419393]
+ [ 0.01093047 -0.01093047]]
+Numerical gradient:
+ [[-0.06385585  0.06385585]
+ [ 0.01419393 -0.01419393]
+ [ 0.01093047 -0.01093047]]
+Maximum normalized error: 1.090e-10
+
+Gradient block: b
+Analytic gradient:
+ [ 0.18072122 -0.18072122]
+Numerical gradient:
+ [ 0.18072122 -0.18072122]
+Maximum normalized error: 7.917e-11
+
+All gradient checks passed.
+
+=== Saturation test ===
+Z = [[ 1. -1.]]
+J = 2.1269280110429727
+dU = [[0.]]
+da = [0.]
+dW = [[ 0.88079708 -0.88079708]]
+db = [ 0.88079708 -0.88079708]
+Saturation test passed.
+
+=== Input validation ===
+Label out of range: passed.
+Mismatched hidden dimension: passed.
+PASS: tanh_loss_grad (P5)
+
+========== Summary ==========
+6 of 6 sections passed.
