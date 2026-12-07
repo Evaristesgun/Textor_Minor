@@ -142,7 +142,29 @@ Run `python3 test.py` to reproduce every number in this section.
 - [ ] Loss curves and experiment logs
 - [ ] Optimizer study: Muon vs AdamW, preregistered, after the decoder block works
 - [ ] *Stretch:* RoPE, KV-cache, mixed-precision training
- 
+
+## Technique integration log
+### TI-TM-20261206-1 · Document-masked attention for packed sequences
+
+- Status: recommended  
+- Source: intra-document attention masking for packed training sequences. Sunny Guha, *Critical Sequence Length: A Note on How Document Structure Bounds Gradient-Noise Reduction*, [arXiv:2612.03183](https://arxiv.org/abs/2612.03183) (submitted 2 Dec 2026); code in [nanoScaling](https://github.com/sol0invictus/nanoScaling/tree/main/experiments/sequence_scaling).  
+- Change: When several short documents are packed into one context window, the plain causal mask lets a token attend to every earlier token, including tokens of unrelated earlier documents. The document mask also blocks attention across document boundaries: position $i$ may attend to position $j$ only if $j\leq i$ and both positions lie in the same document, so the $T\times T$ mask becomes block-diagonal, with one lower-triangular block per document. Why it works (as reported): tokens from unrelated documents add noise to each gradient without adding signal; in 350M-parameter runs at 40 tokens per parameter, the paper reports that masking kept the critical sequence length near 1,000 tokens instead of letting it grow with the number of packed documents, and lowered the loss at every training length, by up to 0.17 nats where packing mixes the most documents. Most of its runs use one seed, and nothing below 350M was tested with the mask, so the effect at Textor's size is an open question; this entry tests it. Cost: two small functions and one boolean mask per batch; no new parameters. Masked scores are still computed and then discarded, so compute does not change at this size. Any run used for the equivalence test must pack and mask exactly as the reference implementation does.  
+- Work:  
+  - `document_ids(tokens, sep_id)`: input a length\-$T$ token sequence and the token id that ends a document; output a length\-$T$ integer array giving the document index of every position. The separator belongs to the document it ends.  
+  - `document_causal_mask(doc_ids)`: input the length\-$T$ document-index array; output a $T\times T$ boolean array that is true exactly where $j\leq i$ and `doc_ids[j] == doc_ids[i]`.  
+  - The attention forward pass takes an optional mask; without one it keeps the plain causal mask, so existing checks are unchanged.  
+  - Checks in `test.py`: with a single document the mask equals the plain causal mask; changing tokens in an earlier document leaves every logit of a later document unchanged, the same pattern as the check that changing future tokens leaves earlier logits unchanged.  
+- Preregistration:  
+  - H1: on held-out Variatio integer-set sequences, the document-masked model reaches a lower mean negative log-likelihood per post-separator token than the plain-causal model trained on the same packed batches.  
+  - Arms: A (control) plain causal mask; B document-causal mask. Model configuration, initial weights, data order, packing rule, token budget, optimizer and learning-rate schedule are identical.  
+  - Seeds: 8\. For each seed, A and B share the initial weights and the data order, so the design is paired.  
+  - Primary metric: held-out mean NLL per post-separator token, scored with one sequence per context (no packing), so both arms are scored on identical inputs. Secondary: the same metric scored on packed contexts.  
+  - Test: two-sided paired t-test on the 8 per-seed differences B − A at α \= 0.05; report the mean difference in nats with its 95% CI and Cohen's ${d}_{z}$; exact Wilcoxon signed-rank test as a robustness check. The result is reported whatever its sign.  
+  - Fixed before any run: packing rule, context length, token budget, seed list and held-out set.  
+- Estimate: about 30 minutes for the functions and checks, about 30 minutes of unattended training (16 short runs of the 1–5M model on the M5 Pro), and 15 minutes for the analysis.  
+- Checkpoint: Textor reads Variatio integer-set sequences with the loss only on tokens after the separator, and `python test.py` passes at that checkpoint (planned for the week of Dec 28).  
+- Worksheet scheduling: Problem 5 (Textor implementation), inside the protected 60–75 ML minutes; the main sequence comes first, and if the edition is full, defer to the next edition. Do not schedule it before the checkpoint. The checkpoint is verified with `python test.py`.
+
 ## References
  
 - Vaswani et al., [*Attention Is All You Need*](https://arxiv.org/abs/1706.03762) (2017)
