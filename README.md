@@ -130,7 +130,7 @@ Run `python3 test.py` to reproduce every number in this section.
  
 - [x] NumPy next-token baseline with gradient checks and held-out evaluation
 - [x] NumPy tanh hidden layer with analytic gradients and finite-difference checks
-- [ ] PyTorch port that matches the NumPy logits, loss and gradients
+- [x] PyTorch port that matches the NumPy logits, loss and gradients
 - [ ] Token and position embeddings
 - [ ] Tokenizer (character-level first, then BPE)
 - [ ] Text corpus loading and train/validation split
