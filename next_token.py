@@ -2,6 +2,8 @@
 # coding: utf-8
 
 import numpy as np
+import torch
+import torch.nn.functional as F
 
 def logsumexp(a, axis=None, keepdims=False):
     a = np.asarray(a, dtype=float)
@@ -110,4 +112,62 @@ def tanh_loss_grad(X, y, U, a, W, b):
     DaJ = D.T @ np.ones(n)/n
     DbJ = P.T @ np.ones(n)/n
     return Z, J/n, DUJ, DaJ, DWJ, DbJ
+
+def torch_tanh_loss_grad(X, y, U, a, W, b):
+    # Input validation
+    inputs = (X, y, U, a, W, b)
+    floats = (X, U, a, W, b)
+    if not all(isinstance(v, torch.Tensor) for v in inputs):
+        raise ValueError("All inputs must be torch.Tensor")
+    if any(v.layout != torch.strided for v in inputs):
+        raise ValueError("All inputs must have strided layout")
+    if any(v.device.type != "cpu" for v in inputs):
+        raise ValueError("All inputs must be CPU tensors")
+    if any(v.requires_grad for v in inputs):
+        raise ValueError("Input gradient tracking must be disabled")
+    if (X.ndim, U.ndim, a.ndim, W.ndim, b.ndim, y.ndim) != (2, 2, 1, 2, 1, 1):
+        raise ValueError("Invalid ndim")
+    n, d = X.shape
+    H, K = U.shape[1], W.shape[1]
+    if (
+        min(n, d, H) < 1 or K < 2
+        or (U.shape, a.shape, W.shape, b.shape, y.shape)
+        != ((d, H), (H,), (H, K), (K,), (n,))
+    ):
+        raise ValueError("Invalid shapes or dimensions")
+    if any(
+        v.dtype != torch.float64
+        or not torch.all(torch.isfinite(v)).item()
+        for v in floats
+    ):
+        raise ValueError("Invalid float64 dtype or non-finite values")
+    if any(torch.any((v < -8) | (v > 8)).item() for v in floats):
+        raise ValueError("Floating inputs must be in [-8, 8]")
+    if y.dtype != torch.int64 or torch.any((y < 0) | (y >= K)).item():
+        raise ValueError("Invalid label dtype or values")
+
+    # PyTorch algorithm
+    # Create independent local parameters
+    U = U.clone().requires_grad_(True)
+    a = a.clone().requires_grad_(True)
+    W = W.clone().requires_grad_(True)
+    b = b.clone().requires_grad_(True)
     
+    # Forward pass
+    A = torch.tanh(X @ U + a)
+    Z = A @ W + b
+    J = F.cross_entropy(Z, y, reduction="mean")
+    
+    # Backward pass
+    J.backward()
+    
+    DUJ = U.grad
+    DaJ = a.grad
+    DWJ = W.grad
+    DbJ = b.grad
+    
+    # Return detached tensors
+    return tuple(
+        v.detach()
+        for v in (Z, J, DUJ, DaJ, DWJ, DbJ)
+    )

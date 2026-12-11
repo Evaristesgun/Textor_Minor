@@ -6,7 +6,8 @@ Run from the repository root (or from anywhere, giving the path):
 
     python test.py
 
-Needs NumPy only. Every section prints its measured values. A failing
+Needs NumPy and PyTorch (for the Autograd checks). Every section prints
+its measured values. A failing
 section is reported and the remaining sections still run; the script
 exits with status 1 if anything failed and 0 if everything passed.
 """
@@ -463,6 +464,128 @@ def test_tanh_loss_grad():
                 f"{name}: expected ValueError"
             )
 
+# ------------------------------------------------------------------
+# PyTorch tanh hidden layer (Autograd)
+# ------------------------------------------------------------------
+
+TORCH_TOL = 1e-12
+TORCH_OUTPUT_NAMES = ("Z", "J", "dU", "da", "dW", "db")
+
+
+def check_torch_outputs(outputs, expected, shapes):
+    import torch
+
+    assert isinstance(outputs, (tuple, list)) and len(outputs) == 6
+    assert len(expected) == len(shapes) == 6
+    errors = []
+
+    for name, actual, oracle, shape in zip(
+        TORCH_OUTPUT_NAMES, outputs, expected, shapes
+    ):
+        assert isinstance(actual, torch.Tensor), name
+        assert actual.dtype == torch.float64, name
+        assert actual.device.type == "cpu", name
+        assert actual.shape == shape, name
+        assert not actual.requires_grad, name
+        assert actual.grad_fn is None, name
+        assert torch.isfinite(actual).all().item(), name
+
+        actual_np = actual.detach().numpy()
+        oracle_np = np.asarray(oracle)
+        assert actual_np.shape == oracle_np.shape, name
+        assert np.all(np.isfinite(oracle_np)), name
+
+        error = np.max(np.abs(actual_np - oracle_np))
+        errors.append(error)
+        print(f"{name:4s}  max absolute difference = {error:.16e}")
+
+    # Print all six errors before checking the tolerance.
+    assert all(error <= TORCH_TOL for error in errors), dict(
+        zip(TORCH_OUTPUT_NAMES, errors)
+    )
+
+
+def test_torch_tanh_fixed_batch():
+    import torch
+
+    X = np.array([[1, 0], [0, 1], [-1, 1]], dtype=np.float64)
+    U = np.array([[0.25, -0.5], [0.5, 0.25]], dtype=np.float64)
+    W = np.array([[1, -1], [0.5, 0.75]], dtype=np.float64)
+    y = np.array([1, 0, 1], dtype=np.int64)
+    a = np.array([0, 0.1], dtype=np.float64)
+    b = np.array([0.2, -0.1], dtype=np.float64)
+
+    args = (X, y, U, a, W, b)
+    inputs = tuple(torch.tensor(v, device="cpu") for v in args)
+    snapshots = tuple(v.clone() for v in inputs)
+    expected = nt.tanh_loss_grad(*args)
+    shapes = ((3, 2), (), (2, 2), (2,), (2, 2), (2,))
+
+    print(f"PyTorch {torch.__version__}; absolute tolerance {TORCH_TOL:.0e}")
+    for call in (1, 2):
+        print(f"\n=== Fixed batch: call {call} ===")
+        outputs = nt.torch_tanh_loss_grad(*inputs)
+        check_torch_outputs(outputs, expected, shapes)
+
+        for actual, original in zip(inputs, snapshots):
+            assert torch.equal(actual, original)
+            assert actual.dtype == original.dtype
+            assert actual.device == original.device
+            assert actual.layout == original.layout
+            assert not actual.requires_grad
+            assert actual.grad is None
+        print("Caller tensors unchanged.")
+
+        if call == 1:
+            first_outputs = outputs
+            first_snapshots = tuple(v.clone() for v in outputs)
+        else:
+            for actual, original in zip(first_outputs, first_snapshots):
+                assert torch.equal(actual, original), "First-call output changed"
+            print("First-call outputs unchanged after second call.")
+
+
+def torch_smallest_batch_inputs():
+    import torch
+
+    X = torch.zeros((1, 1), dtype=torch.float64, device="cpu")
+    y = torch.tensor([1], dtype=torch.int64, device="cpu")
+    U = torch.zeros((1, 1), dtype=torch.float64, device="cpu")
+    a = torch.zeros((1,), dtype=torch.float64, device="cpu")
+    W = torch.zeros((1, 2), dtype=torch.float64, device="cpu")
+    b = torch.zeros((2,), dtype=torch.float64, device="cpu")
+    return X, y, U, a, W, b
+
+
+def test_torch_tanh_smallest_batch():
+    inputs = torch_smallest_batch_inputs()
+    expected = (
+        np.zeros((1, 2)),
+        np.log(2),
+        np.zeros((1, 1)),
+        np.zeros((1,)),
+        np.zeros((1, 2)),
+        np.array([0.5, -0.5]),
+    )
+    shapes = ((1, 2), (), (1, 1), (1,), (1, 2), (2,))
+    outputs = nt.torch_tanh_loss_grad(*inputs)
+    check_torch_outputs(outputs, expected, shapes)
+    print("Analytical smallest-batch result checked.")
+
+
+def test_torch_tanh_invalid_inputs():
+    import torch
+
+    X, y, U, a, W, b = torch_smallest_batch_inputs()
+    invalid_cases = (
+        ("Label out of range", (X, torch.tensor([2], dtype=torch.int64,
+                                                device="cpu"), U, a, W, b)),
+        ("Invalid float32 U", (X, y, U.to(torch.float32), a, W, b)),
+    )
+    for name, args in invalid_cases:
+        expect_value_error(nt.torch_tanh_loss_grad, *args)
+        print(f"{name}: ValueError correctly raised.")
+
 
 # ------------------------------------------------------------------
 # Runner
@@ -475,6 +598,9 @@ SECTIONS = [
     ("choose_fit", test_choose_fit),
     ("November 23 experiment", test_experiment),
     ("tanh_loss_grad (P5)", test_tanh_loss_grad),
+    ("torch_tanh_loss_grad: fixed batch and repeat call", test_torch_tanh_fixed_batch),
+    ("torch_tanh_loss_grad: smallest batch", test_torch_tanh_smallest_batch),
+    ("torch_tanh_loss_grad: invalid inputs", test_torch_tanh_invalid_inputs),
 ]
 
 
