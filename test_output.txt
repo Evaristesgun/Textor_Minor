@@ -1,3 +1,10 @@
+Repository commit: f286216fb6eab20a27381c7ae4ab753c064452d7
+Command: python -u test.py
+Python 3.11.5
+PyTorch 2.15.0
+
+NumPy 2.4.6
+
 ---------- shift_tokens ----------
 alignment, single-token row and ValueError cases checked
 PASS: shift_tokens
@@ -93,5 +100,45 @@ Label out of range: passed.
 Mismatched hidden dimension: passed.
 PASS: tanh_loss_grad (P5)
 
+---------- torch_tanh_loss_grad: fixed batch and repeat call ----------
+PyTorch 2.15.0; absolute tolerance 1e-12
+
+=== Fixed batch: call 1 ===
+Z     max absolute difference = 0.0000000000000000e+00
+J     max absolute difference = 0.0000000000000000e+00
+dU    max absolute difference = 9.0205620750793969e-17
+da    max absolute difference = 1.3877787807814457e-17
+dW    max absolute difference = 1.3877787807814457e-17
+db    max absolute difference = 0.0000000000000000e+00
+Caller tensors unchanged.
+
+=== Fixed batch: call 2 ===
+Z     max absolute difference = 0.0000000000000000e+00
+J     max absolute difference = 0.0000000000000000e+00
+dU    max absolute difference = 9.0205620750793969e-17
+da    max absolute difference = 1.3877787807814457e-17
+dW    max absolute difference = 1.3877787807814457e-17
+db    max absolute difference = 0.0000000000000000e+00
+Caller tensors unchanged.
+First-call outputs unchanged after second call.
+PASS: torch_tanh_loss_grad: fixed batch and repeat call
+
+---------- torch_tanh_loss_grad: smallest batch ----------
+Z     max absolute difference = 0.0000000000000000e+00
+J     max absolute difference = 0.0000000000000000e+00
+dU    max absolute difference = 0.0000000000000000e+00
+da    max absolute difference = 0.0000000000000000e+00
+dW    max absolute difference = 0.0000000000000000e+00
+db    max absolute difference = 0.0000000000000000e+00
+Analytical smallest-batch result checked.
+PASS: torch_tanh_loss_grad: smallest batch
+
+---------- torch_tanh_loss_grad: invalid inputs ----------
+Label out of range: ValueError correctly raised.
+Invalid float32 U: ValueError correctly raised.
+PASS: torch_tanh_loss_grad: invalid inputs
+
 ========== Summary ==========
-6 of 6 sections passed.
+9 of 9 sections passed.
+
+Exit status: 0
