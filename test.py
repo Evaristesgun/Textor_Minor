@@ -16,7 +16,8 @@ import sys
 import traceback
 
 import numpy as np
-
+import torch
+import torch.nn.functional as F
 import next_token as nt
 
 
@@ -586,6 +587,109 @@ def test_torch_tanh_invalid_inputs():
         expect_value_error(nt.torch_tanh_loss_grad, *args)
         print(f"{name}: ValueError correctly raised.")
 
+def test_embed_inputs():
+    # Test 1: Standard case
+    X = torch.tensor([
+        [2, 0],
+        [1, 2]
+    ], dtype=torch.int64)
+    
+    E = torch.tensor([
+        [1, 2],
+        [-1, 3],
+        [4, 0]
+    ], dtype=torch.float64)
+    
+    P = torch.tensor([
+        [0, 1],
+        [2, -2],
+        [7, 7]
+    ], dtype=torch.float64)
+    
+    expected = torch.tensor([
+        [[4, 1], [3, 0]],
+        [[-1, 4], [6, -2]]
+    ], dtype=torch.float64)
+    
+    # Test 2: Boundary case
+    X_min = torch.tensor([[0]], dtype=torch.int64)
+    E_min = torch.tensor([[8]], dtype=torch.float64)
+    P_min = torch.tensor([[-8]], dtype=torch.float64)
+    expected_min = torch.zeros((1, 1, 1), dtype=torch.float64)
+    
+    valid_cases = [
+        (X, E, P, expected),
+        (X_min, E_min, P_min, expected_min)
+    ]
+    
+    # Tests 3-6: Invalid inputs
+    invalid_cases = [
+        ("Negative ID", torch.tensor([[-1, 0], [1, 2]], dtype=torch.int64), E, P),
+        ("ID out of range", torch.tensor([[3, 0], [1, 2]], dtype=torch.int64), E, P),
+        ("T > L", X, E, P[:1]),
+        ("Wrong dtype", X, E.float(), P)
+    ]
+    
+    # Check valid cases
+    for ids, e, p, target in valid_cases:
+        before = [x.clone() for x in (ids, e, p)]
+    
+        H = nt.embed_inputs(ids, e, p)
+    
+        # Check exact values, shape, dtype and device
+        torch.testing.assert_close(H, target, rtol=0, atol=0)
+    
+        # Check unchanged inputs
+        for x, original in zip((ids, e, p), before):
+            torch.testing.assert_close(x, original, rtol=0, atol=0)
+    
+    # Check invalid cases
+    for name, ids, e, p in invalid_cases:
+        try:
+            nt.embed_inputs(ids, e, p)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"{name}: expected ValueError")
+    
+    print("All 6 tests passed.")
+
+def test_embedding_grad():
+    """Test the backward pass through nt.embed_inputs."""
+    import torch
+
+    X = torch.tensor([
+        [2, 0],
+        [1, 2]
+    ], dtype=torch.int64, device="cpu")
+
+    E = torch.zeros((3, 1), dtype=torch.float64,
+                    device="cpu", requires_grad=True)
+
+    P = torch.zeros((3, 1), dtype=torch.float64,
+                    device="cpu", requires_grad=True)
+
+    H = nt.embed_inputs(X, E, P)
+
+    J = (H[0, 0, 0] + 2 * H[0, 1, 0] + 3 * H[1, 0, 0] + 4 * H[1, 1, 0]) / 2
+
+    J.backward()
+
+    expected_E = torch.tensor([
+        [1],
+        [1.5],
+        [2.5]
+    ], dtype=torch.float64, device="cpu")
+
+    expected_P = torch.tensor([
+        [2],
+        [3],
+        [0]
+    ], dtype=torch.float64, device="cpu")
+
+    torch.testing.assert_close(E.grad, expected_E, rtol=0, atol=0)
+    torch.testing.assert_close(P.grad, expected_P, rtol=0, atol=0)
+
 
 # ------------------------------------------------------------------
 # Runner
@@ -601,6 +705,8 @@ SECTIONS = [
     ("torch_tanh_loss_grad: fixed batch and repeat call", test_torch_tanh_fixed_batch),
     ("torch_tanh_loss_grad: smallest batch", test_torch_tanh_smallest_batch),
     ("torch_tanh_loss_grad: invalid inputs", test_torch_tanh_invalid_inputs),
+    ("embed_input", test_embed_inputs),
+    ("embedding_grad", test_embedding_grad)
 ]
 
 

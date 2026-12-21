@@ -171,3 +171,46 @@ def torch_tanh_loss_grad(X, y, U, a, W, b):
         v.detach()
         for v in (Z, J, DUJ, DaJ, DWJ, DbJ)
     )
+
+def embed_inputs(ids, E, P):
+    # Check type, layout, device, dtype and shape
+    for name, x, dtype in (
+        ("ids", ids, torch.int64),
+        ("E", E, torch.float64),
+        ("P", P, torch.float64),
+    ):
+        if not isinstance(x, torch.Tensor):
+            raise ValueError(f"{name} must be a tensor")
+
+        if x.is_nested or x.layout != torch.strided or x.device.type != "cpu":
+            raise ValueError(f"{name} must be a dense strided CPU tensor")
+
+        if x.dtype != dtype:
+            raise ValueError(f"{name} must have dtype {dtype}")
+
+        if x.ndim != 2 or min(x.shape) <= 0:
+            raise ValueError(f"{name} must be a nonempty matrix")
+
+    B, T = ids.shape
+    V, d = E.shape
+    L, p_dim = P.shape
+
+    # Check dimension compatibility
+    if T > L or p_dim != d:
+        raise ValueError("Require T <= L and matching embedding dimensions")
+
+    # Check token IDs
+    if ids.min().item() < 0 or ids.max().item() >= V:
+        raise ValueError("IDs must be in [0, V)")
+
+    # Check all embedding values
+    for name, table in (("E", E), ("P", P)):
+        if not (table.abs() <= 8).all().item():
+            raise ValueError(f"{name} must have finite entries in [-8, 8]")
+
+    H = E.new_zeros((B, T, d))
+    
+    for b in range(B):
+        for t in range(T):
+            H[b, t] = E[ids[b, t]] + P[t]
+    return H
