@@ -133,6 +133,15 @@ Run `python3 test.py` to reproduce every number in this section.
 - **Hidden-layer gradients.** All four gradient blocks of `tanh_loss_grad` are compared with centered finite differences on a fixed example; every block stays below 10⁻⁷, with the largest errors around 10⁻¹⁰.
 - **A saturated hidden unit.** With a pre-activation of 800, the incoming-weight and hidden-bias gradients are zero.
 - **Invalid inputs.** An out-of-range label and a mismatched hidden dimension both raise `ValueError`.
+
+### The increment experiment of gradient
+Add test_embedding_grad() in test.py. It takes no arguments, returns None on success and raises AssertionError on a mismatch. Use fresh float64 CPU leaf tables with gradients enabled. Test the formula directly in autograd, or use (1) if available. Identify which path you tested. Set B=T=2, V=L=3, d=1, use the same X as above and zero tables. For
+
+$$J=(H_{000}+2H_{010}+3H_{100}+4H_{110})/2$$
+
+require exact column gradients (1,1.5,2.5)^\top for E and (2,3,0)^\top for P.
+
+The example of the experiment is included in [next_token.py](next_token.py) 
  
 ## Roadmap
  
