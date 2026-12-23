@@ -5,7 +5,7 @@
  
 **Textor Minor** is a project to build a small **decoder-only GPT** from scratch. The goal is to understand every part of a modern language model by writing it myself, training it on modest hardware, and documenting what I learn along the way.
  
-> **Token and position embedding in place.** [`next_token.py`](next_token.py) holds a next-token baseline and a one-hidden-layer tanh predictor with analytic gradients. [`test.py`](test.py) checks both and reproduces the baseline experiment. Porting to PyTorch is the next stage.
+> **Token and position embedding in place.** [`next_token.py`](next_token.py) added a new PyTorch tanh predictor matches its Numpy references on fixed inputs. [`test.py`](test.py) checks both the forward pass and gradient accumulation across repeated tokens.
  
 ---
  
