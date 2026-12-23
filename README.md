@@ -148,7 +148,7 @@ The example of the experiment is included in [next_token.py](next_token.py)
 - [x] NumPy next-token baseline with gradient checks and held-out evaluation
 - [x] NumPy tanh hidden layer with analytic gradients and finite-difference checks
 - [x] PyTorch port that matches the NumPy logits, loss and gradients
-- [ ] Token and position embeddings
+- [x] Token and position embeddings
 - [ ] Tokenizer (character-level first, then BPE)
 - [ ] Text corpus loading and train/validation split
 - [ ] Causal self-attention
