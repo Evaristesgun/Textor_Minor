@@ -182,11 +182,49 @@ The example of the experiment is included in [next_token.py](next_token.py)
 - Checkpoint: Textor reads Variatio integer-set sequences with the loss only on tokens after the separator, and `python test.py` passes at that checkpoint (planned for the week of Dec 28).  
 - Worksheet scheduling: Problem 5 (Textor implementation), inside the protected 60–75 ML minutes; the main sequence comes first, and if the edition is full, defer to the next edition. Do not schedule it before the checkpoint. The checkpoint is verified with `python test.py`.
 
+### TI-TM-20261218-1 · Clearing Muon's matrix momentum at a planned corpus switch
+
+- Status: adopted 2026-12-22. Pending the checkpoint below.
+- Source: Yanxi Xu and Geng-Ming Jiang, [*When Momentum Becomes Stale*](https://arxiv.org/abs/2612.10927) (2026), §4.2, Algorithm 1 and Tables 1–3.
+- Change: At a known switch from corpus A to corpus B, compare keeping Muon's matrix momentum with clearing it once. Xu and Jiang found that ten updates after a web-to-Python switch, the norm of the stale component was 31–38% of the input norm at width 2048. Removing that component changed the five-step Newton–Schulz update by 94–100% of its norm. Clearing at the switch reduced final web loss by about 0.13 nats per token in their main setting. Textor will test whether the effect carries over to a smaller decoder and different corpora. The paper's automatic switch detectors failed, so the experiment uses a predetermined boundary.
+- Work:
+  - `clear_matrix_momentum(optimizer)` zeros the buffers of Muon-managed matrices and returns the number cleared. Preserve weights, AdamW state, step counters and the learning-rate schedule.
+  - `two_phase_train(..., clear_at_switch)` trains on text (A), then on Variatio integer-set sequences (B), with loss on B restricted to targets after the answer separator. Record held-out mean NLL per scored token on both corpora at the switch and at the end. Use the same vocabulary and model throughout.
+  - `excess_forgetting(nll_a_at_switch, nll_a_final)` returns final minus switch NLL on A for one arm. Subtract the A0 change from the A1 change to measure excess forgetting relative to AdamW.
+  - In [test.py](test.py), check that only the intended buffers change, that keeping momentum reproduces uninterrupted training on the same batches and that a zero-length phase B leaves the state unchanged.
+- Preregistration:
+  - Compare A0 (AdamW), A1 (hybrid Muon, keep momentum) and A2 (hybrid Muon, clear matrix momentum). Pair eight seeds across arms by initialization and data order. For each seed, fork A1 and A2 from the same complete switch checkpoint, including random-number generator state.
+  - H1 predicts lower final NLL on A for A2. For the eight paired differences A2 − A1, report the mean in nats per token, a 95% confidence interval, Cohen's $d_z$ and a two-sided paired $t$-test at $\alpha=0.05$. Check sensitivity with an exact paired Wilcoxon signed-rank test when applicable. Support for H1 requires a negative difference and a significant test.
+  - H2 requires the upper endpoint of the paired 95% confidence interval for A2 − A1 on B to be below 0.01 nats per scored token. Report both outcomes. Report excess forgetting relative to A0 descriptively.
+  - Fix the corpora, splits, scoring masks, model, seeds, switch step, training budgets, schedules and handling of failed runs before training. Keep this experiment separate from the main optimizer comparison.
+- Estimate: about 25 minutes for the buffer check and 45 minutes for the training and evaluation code. Budget unattended training for 24 arm–seed combinations and analysis separately.
+- Checkpoint: the Muon versus AdamW study is complete, Muon stores per-parameter momentum, and Textor can train on B with the answer mask. Require a passing `python test.py` at that revision, including a bitwise check that restoring a checkpoint reproduces the next update.
+- Worksheet scheduling: Problem 5, after all checkpoint conditions hold. Split the buffer check and the two-phase experiment across editions as needed within the existing ML allocation.
+
+### TI-TM-20261222-1 · Checking Muon updates on small matrix blocks
+
+- Status: adopted 2026-12-22. Pending the checkpoint below.
+- Source: Jinhua Wang, Leo Brunswic and Biswa Sengupta, [*Muon can fail silently on small blocks*](https://arxiv.org/abs/2612.08388) (2026), §§4–5 and Appendix E.
+- Change: Check the final orthogonalization iterate before any learning-rate or shape scaling. In the authors' eight preregistered, unguarded per-head bfloat16 runs, six had an orthogonalization failure and three of those still finished with ordinary loss curves. A block is the matrix passed to one orthogonalization call. Record its actual shape so that a whole projection and a single head can be distinguished.
+- Work:
+  - `inspect_muon_block(iterate, limit)` reports finiteness, the largest absolute entry and a flag for any non-finite value or magnitude above the limit. Log the step, parameter, block index, shape, precision and iteration settings. Leave the update and optimizer state untouched.
+  - Replay the same saved pre-normalization inputs in the pilot precision and in higher precision, keeping the block partition, normalization, coefficients and iteration count fixed. Record both outcomes. Keep the original failure in the log even if replay succeeds.
+  - In [test.py](test.py), cover a finite block exactly at the limit, a finite outlier of either sign, NaN and infinity. Check that enabling logging leaves a deterministic step bitwise unchanged.
+- Preregistration:
+  - The diagnostic asks whether any block crosses the declared bound while training loss remains finite. Compare paired replays on a fixed set of pilot inputs. Use bfloat16 versus float32 where supported, and record the actual matrix-multiply precision.
+  - Fix the input selection, seeds, block shapes, iteration and flag rule before replay. The paper used 1.5 for its polynomial schedule. For a different iteration, establish its own bound first. Until then report finite maxima and flag non-finite values only.
+  - Report flagged blocks over all inspected blocks by shape and precision, the number of affected runs, and whether loss remained finite through the end of each run. List unavailable replays. Treat repeated blocks from a run as dependent and report counts descriptively.
+- Estimate: about 30 minutes for the monitor and tests, plus 15 minutes for replay and reporting. Reuse pilot inputs.
+- Checkpoint: Textor has a working Muon matrix update with access to the input and final iterate, and `python test.py` passes its deterministic update checks. The training-loss comparison also needs a pilot trace with step IDs and losses.
+- Worksheet scheduling: Problem 5 at the Muon implementation checkpoint. Integrate the checks into the optimizer pilot and use its first available trace for the loss comparison. Keep the main Muon versus AdamW protocol unchanged.
+
 ## References
  
 - Vaswani et al., [*Attention Is All You Need*](https://arxiv.org/abs/1706.03762) (2017)
 - Radford et al., [*Language Models are Unsupervised Multitask Learners*](https://cdn.openai.com/better-language-models/language_models_are_unsupervised_multitask_learners.pdf) (GPT-2, 2019)
 - Andrej Karpathy, [nanoGPT](https://github.com/karpathy/nanoGPT) and *Let's build GPT: from scratch, in code, spelled out*
+- Xu and Jiang, [*When Momentum Becomes Stale: Avoidable Forgetting in Muon at Language Model Data Switches*](https://arxiv.org/abs/2612.10927) (2026)
+- Wang, Brunswic and Sengupta, [*Muon can fail silently on small blocks*](https://arxiv.org/abs/2612.08388) (2026)
  
 ## License
  
