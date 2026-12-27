@@ -1,6 +1,7 @@
 #!/usr/bin/env python
 # coding: utf-8
 
+import math
 import numpy as np
 import torch
 import torch.nn.functional as F
@@ -214,3 +215,51 @@ def embed_inputs(ids, E, P):
         for t in range(T):
             H[b, t] = E[ids[b, t]] + P[t]
     return H
+    
+def causal_attention(Q, K, V):
+    # Input validation
+    inputs = (("Q", Q), ("K", K), ("V", V))
+
+    for name, x in inputs:
+        if not isinstance(x, torch.Tensor):
+            raise ValueError(f"{name} must be a torch.Tensor")
+
+        if x.is_nested or x.layout != torch.strided or x.device.type != "cpu":
+            raise ValueError(f"{name} must be a dense strided CPU tensor")
+
+        if x.dtype != torch.float64:
+            raise ValueError(f"{name} must have dtype torch.float64")
+
+        if x.ndim != 3 or min(x.shape) < 1:
+            raise ValueError(f"{name} must have three positive dimensions")
+
+    # Check dimension compatibility
+    if K.shape != Q.shape:
+        raise ValueError("Q and K must have the same shape (B, T, d)")
+
+    if V.shape[:2] != Q.shape[:2]:
+        raise ValueError("V must match Q on the batch and sequence axes")
+
+    # Check input values
+    for name, x in inputs:
+        if not ((x >= -8) & (x <= 8)).all().item():
+            raise ValueError(f"{name} must have finite entries in [-8, 8]")
+            
+    B, T, d = Q.shape
+    _, _, h = V.shape
+
+    s = Q.new_zeros((B, T, T))
+    A = Q.new_zeros((B, T, T))
+    
+    for i in range(B):
+        s[i] = Q[i] @ K[i].T / math.sqrt(d)
+    
+    for i in range(B):
+        for j in range(T):
+            Sm = torch.softmax(s[i][j][:j+1], dim=-1)
+            for k in range(T):
+                if k <= j:
+                    A[i][j][k] = Sm[k] # The rest j > i in A_{bij} are all 0.
+                    
+    Y = torch.einsum("bij,bjr->bir", A, V) # The contraction Y_{bir} = A_{bij} Y_{bjr}
+    return A, Y

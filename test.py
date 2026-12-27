@@ -17,6 +17,7 @@ import traceback
 
 import numpy as np
 import torch
+import math
 import torch.nn.functional as F
 import next_token as nt
 
@@ -690,6 +691,108 @@ def test_embedding_grad():
     torch.testing.assert_close(E.grad, expected_E, rtol=0, atol=0)
     torch.testing.assert_close(P.grad, expected_P, rtol=0, atol=0)
 
+def test_causal_attention():
+    # Case 1: B=1, T=3, d=4, h=2
+    Q0 = torch.tensor([[
+        [2, 0, 0, 0],
+        [2, 0, 0, 0],
+        [2, 0, 0, 0]
+    ]], dtype=torch.float64)
+
+    K0 = torch.tensor([[
+        [0,           0, 0, 0],
+        [math.log(2), 0, 0, 0],
+        [math.log(3), 0, 0, 0]
+    ]], dtype=torch.float64)
+
+    V0 = torch.tensor([[
+        [ 1, 0],
+        [ 4, 3],
+        [-1, 6]
+    ]], dtype=torch.float64)
+
+    # Expected outputs
+    A0 = torch.tensor([[
+        [1,   0,   0],
+        [1/3, 2/3, 0],
+        [1/6, 1/3, 1/2]
+    ]], dtype=torch.float64)
+
+    Y0 = torch.tensor([[
+        [1, 0],
+        [3, 2],
+        [1, 4]
+    ]], dtype=torch.float64)
+
+    # Expected gradient
+    DV0J = torch.tensor([[
+        [1.5, 1.5],
+        [1.0, 1.0],
+        [0.5, 0.5]
+    ]], dtype=torch.float64)
+
+    # Fresh gradient-tracked leaf tensors
+    Q = Q0.clone().requires_grad_(True)
+    K = K0.clone().requires_grad_(True)
+    V = V0.clone().requires_grad_(True)
+
+    # forward and backward tests
+    A, Y = nt.causal_attention(Q, K, V)
+
+    torch.testing.assert_close(A, A0)
+    torch.testing.assert_close(Y, Y0)
+
+    J = torch.sum(Y)
+    J.backward()
+
+    torch.testing.assert_close(V.grad, DV0J)
+
+    # Check unchanged inputs
+    for x, x0 in ((Q, Q0), (K, K0), (V, V0)):
+        torch.testing.assert_close(x, x0, rtol=0, atol=0)
+
+    # Check gradient existence, shapes and finiteness
+    for x in (Q, K, V):
+        assert x.grad is not None
+        assert x.grad.shape == x.shape
+        assert torch.isfinite(x.grad).all()
+
+    # Case 2: B=T=d=h=1
+    Q1 = torch.tensor([[[0]]], dtype=torch.float64)
+    K1 = torch.tensor([[[1]]], dtype=torch.float64)
+    V1 = torch.tensor([[[-2]]], dtype=torch.float64)
+
+    A1 = torch.tensor([[[1]]], dtype=torch.float64)
+    Y1 = torch.tensor([[[-2]]], dtype=torch.float64)
+
+    # smallest-batch tests
+    A, Y = nt.causal_attention(Q1, K1, V1)
+    torch.testing.assert_close(A, A1)
+    torch.testing.assert_close(Y, Y1)
+
+    # Invalid dtype: float32 Q
+    Q_invalid = Q0.float()
+
+    # Invalid shape: remove the last time step of K
+    K_invalid = K0[:, :-1, :].clone()
+
+    # Invalid value: NaN in V
+    V_invalid = V0.clone()
+    V_invalid[0, 0, 0] = float("nan")
+
+    # Check ValueError independently
+    for name, q, k, v in (
+        ("float32 Q", Q_invalid, K0, V0),
+        ("shortened K", Q0, K_invalid, V0),
+        ("NaN in V", Q0, K0, V_invalid),
+    ):
+        try:
+            nt.causal_attention(q, k, v)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"Expected ValueError for {name}")
+    print("All causal attention tests passed.")
 
 # ------------------------------------------------------------------
 # Runner
@@ -706,7 +809,8 @@ SECTIONS = [
     ("torch_tanh_loss_grad: smallest batch", test_torch_tanh_smallest_batch),
     ("torch_tanh_loss_grad: invalid inputs", test_torch_tanh_invalid_inputs),
     ("embed_input", test_embed_inputs),
-    ("embedding_grad", test_embedding_grad)
+    ("embedding_grad", test_embedding_grad),
+    ("causal_attention", test_causal_attention)
 ]
 
 
