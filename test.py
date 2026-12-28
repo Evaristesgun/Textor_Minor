@@ -792,6 +792,18 @@ def test_causal_attention():
             pass
         else:
             raise AssertionError(f"Expected ValueError for {name}")
+
+    # Check expected last-row value too
+    V_new = V0.clone()
+    V_new[0, 2, 0] = -2
+
+    A, Y = nt.causal_attention(Q0, K0, V0)
+    A_new, Y_new = nt.causal_attention(Q0, K0, V_new)
+
+    delta_Y = Y - Y_new
+    assert delta_Y[0, 0, 0] == 0.0 # No change in first row of Y
+    assert delta_Y[0, 2, 0] == 0.5 # Expected difference in last row of Y
+    assert Y_new[0, 2, 0] == 0.5 # Expected new value in last row of Y
     print("All causal attention tests passed.")
 
 # ------------------------------------------------------------------
